@@ -121,17 +121,20 @@ def get_categories_tasks(bench_name: str):
 
     else:
         # specify a category or task
-        category_name = split_bench_name[1].split('_')[0]
-
-        categories = {category_name: get_hf_dataset(category_name)}
-
+        # Handle both 2-part (live_bench/category) and 3-part (live_bench/category/task) paths
         if len(split_bench_name) == 2:
+            # Just category specified: live_bench/instruction_following
+            category_name = split_bench_name[1]
+            categories = {category_name: get_hf_dataset(category_name)}
             tasks = {
                 category_name: get_tasks_from_hf_category(categories[category_name])
             }
         else:
             assert len(split_bench_name) == 3
+            # Category and task specified: live_bench/instruction_following/task_name
+            category_name = split_bench_name[1]
             task_name = split_bench_name[2]
+            categories = {category_name: get_hf_dataset(category_name)}
             tasks = {category_name: [task_name]}
     return categories, tasks
 

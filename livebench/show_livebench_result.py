@@ -3,11 +3,20 @@ Usage:
 python3 show_livebench_result.py
 """
 import argparse
-import pandas as pd
 import glob
 import os
 import re
+from pathlib import Path
+import sys
+
 import numpy as np
+import pandas as pd
+from datasets import Dataset
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+os.environ["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{os.environ.get('PYTHONPATH','')}".rstrip(os.pathsep)
 
 from livebench.common import (
     LIVE_BENCH_RELEASES,
@@ -18,9 +27,24 @@ from livebench.common import (
 from livebench.model import get_model_config
 
 
+def load_cached_category(category_name: str) -> Dataset | None:
+    """Load a LiveBench category dataset directly from a cached Arrow file.
+
+    This bypasses HuggingFace Hub access and works offline as long as the
+    cache exists under HF_DATASETS_CACHE (or ~/.cache/huggingface/datasets).
+    """
+    cache_root = Path(os.environ.get("HF_DATASETS_CACHE", Path.home() / ".cache/huggingface/datasets"))
+    pattern = cache_root / f"livebench___{category_name}/default/0.0.0" / "*/" / f"{category_name}-test.arrow"
+    matches = sorted(pattern.parent.glob(f"*/{category_name}-test.arrow"))
+    if not matches:
+        return None
+    return Dataset.from_file(matches[0])
+
+
 def calculate_usage(args, df, questions_all):
     """Calculate average token usage for all answers by task and category."""
     print("Calculating token usage for all answers...")
+    base_data_root = Path(args.data_root)
     
     # Get the set of valid question IDs
     valid_question_ids = {q['question_id'] for q in questions_all}
@@ -35,7 +59,10 @@ def calculate_usage(args, df, questions_all):
     model_answers = {}
     for bench in args.bench_name:
         # Find all model answer files without filtering by model name
-        answer_files = glob.glob(f"data/{bench}/**/model_answer/*.jsonl", recursive=True)
+        answer_files = glob.glob(
+            str(base_data_root / f"data/{bench}/**/model_answer/*.jsonl"),
+            recursive=True,
+        )
         
         for answer_file in answer_files:
             # Load the answer file
@@ -227,15 +254,20 @@ def display_result_single(args):
     release_set = set([
         r for r in LIVE_BENCH_RELEASES if r <= args.livebench_release_option
     ])
+    base_data_root = Path(args.data_root)
 
     input_files = []
     for bench in args.bench_name:
-        files = (
-            glob.glob(f"data/{bench}/**/model_judgment/ground_truth_judgment.jsonl", recursive=True)
+        files = glob.glob(
+            str(base_data_root / f"data/{bench}/**/model_judgment/ground_truth_judgment.jsonl"),
+            recursive=True,
         )
         if args.prompt_testing:
             files += (
-                glob.glob(f"prompt_testing/{bench}/**/model_judgment/ground_truth_judgment.jsonl", recursive=True)
+                glob.glob(
+                    str(base_data_root / f"prompt_testing/{bench}/**/model_judgment/ground_truth_judgment.jsonl"),
+                    recursive=True,
+                )
             )
         input_files += files
     
@@ -265,15 +297,18 @@ def display_result_single(args):
     elif args.question_source == "jsonl":
         for bench in args.bench_name:
             list_of_question_files = []
-            original_question_file = f"data/{bench}/question.jsonl"
-            if os.path.exists(original_question_file):
+            original_question_file = base_data_root / f"data/{bench}/question.jsonl"
+            if original_question_file.exists():
                 list_of_question_files = [original_question_file]
             else:
-                list_of_question_files = glob.glob(f"data/{bench}/**/question.jsonl", recursive=True)
+                list_of_question_files = glob.glob(
+                    str(base_data_root / f"data/{bench}/**/question.jsonl"),
+                    recursive=True,
+                )
 
             for question_file in list_of_question_files:
                 print(question_file)
-                questions = load_questions_jsonl(question_file, release_set, args.livebench_release_option, None)
+                questions = load_questions_jsonl(str(question_file), release_set, args.livebench_release_option, None)
                 questions_all.extend(questions)
 
     print('loaded ', len(questions_all), ' questions')
@@ -318,7 +353,10 @@ def display_result_single(args):
     
     df = df[df['question_id'].isin([q['question_id'] for q in questions_all])]
 
-    df.to_csv('df_raw.csv')
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    df.to_csv(output_dir / 'df_raw.csv')
 
     print("\n########## All Tasks ##########")
     df_1 = df[["model", "score", "task"]]
@@ -330,7 +368,7 @@ def display_result_single(args):
     df_1 = df_1.dropna(inplace=False)
     with pd.option_context('display.max_rows', None):
         print(df_1.sort_values(by="model"))
-    df_1.to_csv('all_tasks.csv')
+    df_1.to_csv(output_dir / 'all_tasks.csv')
 
     if not args.prompt_testing:
         print("\n########## All Groups ##########")
@@ -358,13 +396,13 @@ def display_result_single(args):
             df_1.loc['average'] = df_1.mean()
         with pd.option_context('display.max_rows', None):
             print(df_1)
-        df_1.to_csv('all_groups.csv')
+        df_1.to_csv(output_dir / 'all_groups.csv')
 
 
         for column in df_1.columns[1:]:
             max_value = df_1[column].max()
             df_1[column] = df_1[column].apply(lambda x: f'\\textbf{{{x}}}' if x == max_value else x)
-        df_1.to_csv('latex_table.csv', sep='&', lineterminator='\\\\\n', quoting=3,escapechar=" ")
+        df_1.to_csv(output_dir / 'latex_table.csv', sep='&', lineterminator='\\\\\n', quoting=3,escapechar=" ")
     
     if args.print_usage:
         calculate_usage(args, df, questions_all)
@@ -431,6 +469,18 @@ if __name__ == "__main__":
         default=False,
         help="Use prompt testing results in addition to normal results",
         action="store_true"
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default=".",
+        help="Directory to write summary CSVs (df_raw/all_tasks/all_groups/latex_table)",
+    )
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=".",
+        help="Root directory to read answers/judgments/questions (prefixes data/...). Defaults to repo root.",
     )
     args = parser.parse_args()
 

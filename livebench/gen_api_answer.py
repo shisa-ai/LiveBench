@@ -5,11 +5,13 @@ python3 gen_api_answer.py --model gpt-3.5-turbo
 """
 
 import argparse
+import concurrent.futures
+import glob
 import json
 import os
 import time
-import concurrent.futures
-import glob
+from pathlib import Path
+
 import shortuuid
 import tqdm
 
@@ -28,6 +30,11 @@ from livebench.common import (
 )
 
 from livebench.model import ModelConfig, get_model_config, get_api_function
+
+
+def data_path(root: Path, rel: str) -> str:
+    """Join a relative data path to the provided root."""
+    return str(root / rel)
 
 
 def get_answer(
@@ -376,6 +383,12 @@ if __name__ == "__main__":
         default=None,
         help="Override the provider for the model. If not provided, will be inferred from --model.",
     )
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=".",
+        help="Root directory to read/write LiveBench data (questions/answers). Defaults to repo root.",
+    )
     args = parser.parse_args()
 
 
@@ -401,6 +414,8 @@ if __name__ == "__main__":
         }
     else:
         api_dict = None
+
+    base_data_root = Path(args.data_root)
 
     model_config = get_model_config(args.model)
     model_display_name = args.model_display_name if args.model_display_name else model_config.display_name
@@ -431,8 +446,9 @@ if __name__ == "__main__":
                     task_full_name = (
                         f"{LIVE_BENCH_DATA_SUPER_PATH}/{category_name}/{task_name}"
                     )
-                    answer_file = (
-                        f"data/{task_full_name}/model_answer/{model_display_name.lower()}.jsonl"
+                    answer_file = data_path(
+                        base_data_root,
+                        f"data/{task_full_name}/model_answer/{model_display_name.lower()}.jsonl",
                     )
 
                     questions = filter_questions(questions, answer_file, args.resume, args.retry_failures)
@@ -481,8 +497,9 @@ if __name__ == "__main__":
                     task_full_name = (
                         f"{LIVE_BENCH_DATA_SUPER_PATH}/{category_name}/{task_name}"
                     )
-                    answer_file = (
-                        f"data/{task_full_name}/model_answer/{model_display_name.lower()}.jsonl"
+                    answer_file = data_path(
+                        base_data_root,
+                        f"data/{task_full_name}/model_answer/{model_display_name.lower()}.jsonl",
                     )
 
                     questions = filter_questions(questions, answer_file, args.resume, args.retry_failures)
@@ -509,14 +526,15 @@ if __name__ == "__main__":
         # use locally-provided questions
 
         list_of_question_files = []
-        original_question_file = f"data/{args.bench_name}/question.jsonl"
+        original_question_file = data_path(base_data_root, f"data/{args.bench_name}/question.jsonl")
         if os.path.exists(original_question_file):
             # if one specific file for bench_name exists, use it (e.g. if bench_name = live_bench/math/AMPS_Hard)
             list_of_question_files = [original_question_file]
         else:
             # gather all question files for bench_name (e.g. if bench_name = live_bench/math)
             list_of_question_files = glob.glob(
-                f"data/{args.bench_name}/**/question.jsonl", recursive=True
+                str(base_data_root / f"data/{args.bench_name}/**/question.jsonl"),
+                recursive=True,
             )
 
         # Check if this is an agentic_coding benchmark
@@ -536,7 +554,10 @@ if __name__ == "__main__":
                 questions = questions[args.question_begin:args.question_end]
 
                 bench_name = os.path.dirname(question_file).replace("data/", "")
-                answer_file = f"data/{bench_name}/model_answer/{model_display_name.lower()}.jsonl"
+                answer_file = data_path(
+                    base_data_root,
+                    f"data/{bench_name}/model_answer/{model_display_name.lower()}.jsonl",
+                )
 
                 questions = filter_questions(questions, answer_file, args.resume, args.retry_failures)
                 
@@ -581,7 +602,10 @@ if __name__ == "__main__":
                 questions = questions[args.question_begin:args.question_end]
 
                 bench_name = os.path.dirname(question_file).replace("data/", "")
-                answer_file = f"data/{bench_name}/model_answer/{model_display_name.lower()}.jsonl"
+                answer_file = data_path(
+                    base_data_root,
+                    f"data/{bench_name}/model_answer/{model_display_name.lower()}.jsonl",
+                )
 
                 questions = filter_questions(questions, answer_file, args.resume, args.retry_failures)
                         

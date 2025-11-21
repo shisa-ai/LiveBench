@@ -103,15 +103,20 @@ def amps_hard_process_results(ground_truth: str, llm_answer: str, debug=False) -
     if parsed_answer is not None:
         res = None
         try:
-            res = is_equiv(ground_truth, parsed_answer)
+            # Bound the potentially expensive SymPy equivalence check so that
+            # pathological model outputs do not stall evaluation.
+            res = run_with_timeout(is_equiv, args=(ground_truth, parsed_answer))
         except TimeoutError:
             warnings.warn("Timeout when comparing ground truth and parsed answer")
         except Exception as e:
             warnings.warn(f"Error when comparing ground truth and parsed answer: {e}")
 
         if not res and os.environ.get('OPENAI_API_KEY'):
-            # Use LLM
-            res = is_equiv_llm(ground_truth, parsed_answer)
+            # Use LLM-based equivalence as a best-effort fallback.
+            try:
+                res = is_equiv_llm(ground_truth, parsed_answer)
+            except Exception as e:
+                warnings.warn(f"Error when using LLM equivalence check: {e}")
 
         if res:
             retval = 1
@@ -228,20 +233,25 @@ def is_equiv_llm(x1: str, x2: str) -> bool:
     """
     try:
         import openai
+
         client = openai.Client()
-        response = client.chat.completions.create(model='o3', messages=[
-            {
-                'role': 'user',
-                'content': f'Are these latex expressions equivalent or negatives of each other. Reply yes or no: \n "{x1}" and "{x2}"'
-            }
-        ])
-        if response.choices[0].message.content.lower() == 'yes':
-            return True
-        return False
-    except Exception:
-        warnings.warn(f"Failed using LLM to comparing {x1} and {x2}: {e}")
+        response = client.chat.completions.create(
+            model='o3',
+            messages=[
+                {
+                    'role': 'user',
+                    'content': (
+                        'Are these latex expressions equivalent or negatives of each '
+                        f'other. Reply yes or no: \\n \"{x1}\" and \"{x2}\"'
+                    ),
+                }
+            ],
+        )
+        return str(response.choices[0].message.content).strip().lower() == 'yes'
+    except Exception as e:
+        warnings.warn(f"Failed using LLM to compare {x1} and {x2}: {e}")
         traceback.print_tb(e.__traceback__)
-    return False
+        return False
 
 
 def normalize_final_answer(final_answer: str) -> str:

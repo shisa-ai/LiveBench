@@ -9,10 +9,17 @@ import time
 import os
 import re
 import glob
+from pathlib import Path
+import sys
 
 import nltk
 import numpy as np
 from tqdm import tqdm
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+os.environ["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{os.environ.get('PYTHONPATH','')}".rstrip(os.pathsep)
 
 # todo: find a better solution than all these imports.
 from livebench.model import get_model_config
@@ -46,6 +53,12 @@ from livebench.common import (
     LIVE_BENCH_DATA_SUPER_PATH,
     check_agentic_coding_requirements
 )
+from livebench.util import update_model_answer_with_reference_answer
+
+
+def data_path(root: Path, rel: str) -> str:
+    """Join a relative data path to the provided root."""
+    return str(root / rel)
 
 
 def reorg_output_file(output_file):
@@ -509,6 +522,12 @@ if __name__ == "__main__":
         "--output-file", type=str, default=None
     )
     parser.add_argument(
+        "--data-root",
+        type=str,
+        default=".",
+        help="Root directory to read/write LiveBench data (questions/answers/judgments). Defaults to repo root.",
+    )
+    parser.add_argument(
         "--resume", action="store_true", default=False,
         help="Resume evaluation, skipping question-model pairs already in the output file."
     )
@@ -517,6 +536,8 @@ if __name__ == "__main__":
         help="When used with --resume, only re-evaluate questions that previously scored 0. Requires --resume to be enabled."
     )
     args = parser.parse_args()
+
+    base_data_root = Path(args.data_root)
 
     if args.livebench_release_option not in LIVE_BENCH_RELEASES:
         raise ValueError(f"Bad release {args.livebench_release_option}.")
@@ -554,8 +575,14 @@ if __name__ == "__main__":
                         questions = [q for q in questions if q['question_id'] not in args.exclude_question_id]
 
                     task_full_name = f"{LIVE_BENCH_DATA_SUPER_PATH}/{category_name}/{task_name}"
-                    output_file = f"data/{task_full_name}/model_judgment/ground_truth_judgment.jsonl" if args.output_file is None else args.output_file
-                    answer_dir = f"data/{task_full_name}/model_answer/" if args.answer_file is None else args.answer_file # expected location of model answers
+                    output_file = data_path(
+                        base_data_root,
+                        f"data/{task_full_name}/model_judgment/ground_truth_judgment.jsonl",
+                    ) if args.output_file is None else args.output_file
+                    answer_dir = data_path(
+                        base_data_root,
+                        f"data/{task_full_name}/model_answer/",
+                    ) if args.answer_file is None else args.answer_file  # expected location of model answers
 
                     gen_judgments(
                         parallel=args.parallel,
@@ -575,11 +602,14 @@ if __name__ == "__main__":
     elif args.question_source == "jsonl":
         for bench_name in args.bench_name:
             list_of_question_files = []
-            original_question_file = f"data/{bench_name}/question.jsonl"
+            original_question_file = data_path(base_data_root, f"data/{bench_name}/question.jsonl")
             if os.path.exists(original_question_file):
                 list_of_question_files = [original_question_file]
             else:
-                list_of_question_files = glob.glob(f"data/{bench_name}/**/question.jsonl", recursive=True)
+                list_of_question_files = glob.glob(
+                    str(base_data_root / f"data/{bench_name}/**/question.jsonl"),
+                    recursive=True,
+                )
             for question_file in list_of_question_files:
                 print('questions from', question_file)
                 questions = load_questions_jsonl(question_file, release_set, args.livebench_release_option, args.question_id)
@@ -592,8 +622,14 @@ if __name__ == "__main__":
                     questions = [q for q in questions if q['question_id'] not in args.exclude_question_id]
                 bench_name = os.path.dirname(question_file).replace("data/","")
 
-                output_file = f"data/{bench_name}/model_judgment/ground_truth_judgment.jsonl" if args.output_file is None else args.output_file
-                answer_dir = f"data/{bench_name}/model_answer/" if args.answer_file is None else args.answer_file # expected location of model answers
+                output_file = data_path(
+                    base_data_root,
+                    f"data/{bench_name}/model_judgment/ground_truth_judgment.jsonl",
+                ) if args.output_file is None else args.output_file
+                answer_dir = data_path(
+                    base_data_root,
+                    f"data/{bench_name}/model_answer/",
+                ) if args.answer_file is None else args.answer_file  # expected location of model answers
                 if len(questions) > 0:
                     gen_judgments(
                         parallel=args.parallel,

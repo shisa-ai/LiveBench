@@ -6,10 +6,12 @@ This script consolidates the functionality of the bash scripts into a single Pyt
 
 import argparse
 import os
+import sys
 import time
 import libtmux
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 import dotenv
 
 dotenv.load_dotenv()
@@ -66,6 +68,7 @@ class LiveBenchParams:
     debug: bool = False
     model_provider_override: str | None = None
     only_incorrect: bool = False
+    data_root: str = "."
 
     @classmethod
     def from_args(cls, args, model: str | None = None):
@@ -106,14 +109,26 @@ class LiveBenchParams:
             ignore_missing_answers=args.ignore_missing_answers,
             debug=args.debug,
             model_provider_override=args.model_provider_override,
-            only_incorrect=args.only_incorrect
+            only_incorrect=args.only_incorrect,
+            data_root=args.data_root,
         )
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# Ensure the livebench package is importable regardless of cwd or env
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+os.environ["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{os.environ.get('PYTHONPATH','')}".rstrip(os.pathsep)
+
 
 def run_command(cmd: str, env: dict[str, str] | None = None) -> int:
     """Run a shell command and return its exit code"""
     try:
         print(f"Running: {cmd}")
-        result = subprocess.run(["bash", "-c", cmd], env=env, check=True)
+        result = subprocess.run(
+            ["bash", "-c", cmd],
+            env=env or os.environ.copy(),
+            check=True,
+        )
         return result.returncode
     except subprocess.CalledProcessError as e:
         print(f"Error running command: {cmd}")
@@ -173,10 +188,16 @@ def setup_tmux_session(session_name: str, benchmarks: list[str], commands: list[
     print("Setting up panes...")
     for i, (pane, benchmark, cmd) in enumerate(zip(panes, benchmarks, commands)):
         print(f"Setting up pane {i+1} for benchmark: {benchmark}")
-        
+
         # Activate virtualenv if provided
         if venv_path:
-            if not os.path.exists(venv_path):
+            # Check if venv_path looks like a conda/mamba env name (no path separators)
+            if "/" not in venv_path and "\\" not in venv_path:
+                # Treat as conda/mamba environment name
+                print(f"Activating conda environment: {venv_path}")
+                pane.send_keys(f"conda activate {venv_path}")
+                time.sleep(0.5)
+            elif not os.path.exists(venv_path):
                 print(f"Virtual environment not found at {venv_path}, skipping activation")
             else:
                 print(f"Activating virtual environment: {venv_path}")
@@ -230,15 +251,20 @@ def build_run_command(
     ignore_missing_answers: bool = False,
     debug: bool = False,
     model_provider_override: str | None = None,
-    only_incorrect: bool = False
+    only_incorrect: bool = False,
+    data_root: str = ".",
 ) -> str:
     """Build the command to run gen_api_answer and gen_ground_truth_judgment in sequence"""
-    
+
+    # Use the same Python interpreter that's running this script
+    # This ensures we use the correct conda environment
+    python_exec = sys.executable
+
     # Build gen_api_answer command
-    gen_api_cmd = f"python -u gen_api_answer.py --model {model} --question-source {question_source}"
-    
+    gen_api_cmd = f"{python_exec} -u gen_api_answer.py --model {model} --question-source {question_source} --data-root {data_root}"
+
     # Build gen_ground_truth_judgment command
-    gen_judge_cmd = f"python -u gen_ground_truth_judgment.py --question-source {question_source}"
+    gen_judge_cmd = f"{python_exec} -u gen_ground_truth_judgment.py --question-source {question_source} --data-root {data_root}"
     if model:
         gen_judge_cmd += f" --model {model}"
     
@@ -353,7 +379,8 @@ def build_run_command_from_params(params: LiveBenchParams, bench_name: str | Non
         only_incorrect=params.only_incorrect,
         ignore_missing_answers=params.ignore_missing_answers,
         debug=params.debug,
-        model_provider_override=params.model_provider_override
+        model_provider_override=params.model_provider_override,
+        data_root=params.data_root,
     )
 
 def run_model(params: LiveBenchParams) -> None:
@@ -375,7 +402,7 @@ def run_model(params: LiveBenchParams) -> None:
 def run_sequential(params: LiveBenchParams) -> None:
     """Run benchmarks sequentially in a single tmux session"""
     print(f"\nRunning sequential benchmarks for model: {params.model}")
-    session_name = f"livebench-{params.model}".replace(".", "_").replace(":", "_")
+    session_name = f"livebench-{params.model}".replace(".", "_").replace(":", "_").replace("/", "_")
     
     # If no bench_names provided, run all benchmarks in sequence using live_bench
     if not params.bench_names:
@@ -401,7 +428,7 @@ def run_sequential(params: LiveBenchParams) -> None:
 def run_parallel(params: LiveBenchParams) -> None:
     """Run benchmarks in parallel in separate tmux panes"""
     print(f"\nRunning parallel benchmarks for model: {params.model}")
-    session_name = f"livebench-{params.model}".replace(".", "_").replace(":", "_")
+    session_name = f"livebench-{params.model}".replace(".", "_").replace(":", "_").replace("/", "_")
     
     # If no bench_names provided, use DEFAULT_BENCHMARKS for parallelization
     benchmarks = params.bench_names if params.bench_names else DEFAULT_BENCHMARKS
@@ -497,6 +524,7 @@ def main():
     parser.add_argument("--debug", action="store_true", 
                       help="Enable debug mode for gen_ground_truth_judgment.py (not passed to gen_api_answer.py)")
     parser.add_argument("--model-provider-override", help="Override the model provider for gen_api_answer.py")
+    parser.add_argument("--data-root", type=str, default=".", help="Root directory to read/write LiveBench data (questions/answers/judgments). Defaults to repo root.")
     
     args = parser.parse_args()
 
