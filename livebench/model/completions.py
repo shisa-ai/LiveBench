@@ -95,8 +95,23 @@ def chat_completion_openai(
             num_tokens = None
             try:
                 for chunk in stream:
-                    if chunk.choices and len(chunk.choices) > 0 and chunk.choices[0].delta.content is not None:
-                        message += chunk.choices[0].delta.content
+                    if chunk.choices and len(chunk.choices) > 0:
+                        delta = chunk.choices[0].delta
+                        content_piece = delta.content
+                        if content_piece is None:
+                            reasoning_piece = getattr(delta, "reasoning_content", None)
+                            if isinstance(reasoning_piece, str):
+                                content_piece = reasoning_piece
+                            elif isinstance(reasoning_piece, list):
+                                collected = []
+                                for block in reasoning_piece:
+                                    block_text = getattr(block, "text", None) or getattr(block, "content", None)
+                                    if block_text:
+                                        collected.append(block_text)
+                                if collected:
+                                    content_piece = "".join(collected)
+                        if content_piece:
+                            message += content_piece
                     if chunk.usage is not None:
                         num_tokens = chunk.usage.completion_tokens
                         if hasattr(chunk.usage, 'reasoning_tokens'):
@@ -120,7 +135,21 @@ def chat_completion_openai(
             if isinstance(response.choices[0], str):
                 message = response.choices[0]
             else:
-                message = response.choices[0].message.content
+                msg = response.choices[0].message
+                content = msg.content
+                if content is None or content == "":
+                    reasoning = getattr(msg, "reasoning_content", None)
+                    if isinstance(reasoning, str):
+                        content = reasoning
+                    elif isinstance(reasoning, list):
+                        parts = []
+                        for block in reasoning:
+                            block_text = getattr(block, "text", None) or getattr(block, "content", None)
+                            if block_text:
+                                parts.append(block_text)
+                        if parts:
+                            content = "".join(parts)
+                message = content
             if response.usage is not None:
                 num_tokens = response.usage.completion_tokens
                 if hasattr(response.usage, 'completion_tokens_details') and hasattr(response.usage.completion_tokens_details, 'reasoning_tokens'):
