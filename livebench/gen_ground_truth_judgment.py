@@ -371,7 +371,14 @@ def gen_judgments(
                 model_answers[m][q]['choices'][0]['turns'][0] = re.sub(f"<think>.*?<\/think>", "", model_answers[m][q]['choices'][0]['turns'][0], flags=re.DOTALL).strip()
 
         for model_id in models:
-            scores = instruction_following_process_results(questions, model_answers, task_name, model_id, debug)
+            scores = instruction_following_process_results(
+                questions,
+                model_answers,
+                task_name,
+                model_id,
+                data_root=base_data_root,
+                debug=debug,
+            )
             for item in scores:
                 question_id = item["question_id"]
                 score = item["score"]

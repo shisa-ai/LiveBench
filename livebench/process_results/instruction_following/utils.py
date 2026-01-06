@@ -1,5 +1,6 @@
 
 import re
+from pathlib import Path
 from livebench.if_runner.instruction_following_eval import evaluation_main
 
 def score_results(follow_all_instructions, follow_instruction_list, threshold=0.2):
@@ -18,9 +19,18 @@ def score_results(follow_all_instructions, follow_instruction_list, threshold=0.
     return avg_score
 
 
-def instruction_following_process_results(questions, model_answers, task: str, model_id: str, debug=False) -> int:
-    result_log_dir = f"data/live_bench/instruction_following/{task}/model_judgment"
-    results = evaluation_main.evaluator(questions, model_answers, result_log_dir, model_id)
+def instruction_following_process_results(
+    questions,
+    model_answers,
+    task: str,
+    model_id: str,
+    data_root: str | Path | None = None,
+    debug: bool = False,
+) -> int:
+    base_root = Path(data_root) if data_root is not None else Path(".")
+    result_log_dir = base_root / "data" / "live_bench" / "instruction_following" / task / "model_judgment"
+    result_log_dir.mkdir(parents=True, exist_ok=True)
+    results = evaluation_main.evaluator(questions, model_answers, str(result_log_dir), model_id)
     results = results["strict"] # or "loose" depending on what we want to use.
     scores = []
     for result in results:
